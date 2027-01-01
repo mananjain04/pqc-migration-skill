@@ -1871,6 +1871,12 @@ def main():
     output_mode.add_argument("--html", action="store_true", help="output standalone offline HTML report instead of markdown")
     ap.add_argument("--graph-format", choices=["json", "mermaid"], default="json",
                     help="format for --graph output (default: json)")
+    ap.add_argument("--graph-bucket", action="append", metavar="BUCKET",
+                    help="keep only graph findings in this bucket: DO NOW, PLAN LATER, KEEP FLEXIBLE, SKIPPED "
+                         "(repeatable or comma-separated)")
+    ap.add_argument("--graph-min-risk", type=int, metavar="0-100",
+                    help="keep only graph findings with at least this risk score "
+                         "(0 keeps every finding, but still drops libraries of files without findings)")
     ap.add_argument("--max-per-rule", type=int, default=None,
                     help="cap hits shown per rule in --full markdown (default: unlimited)")
     ap.add_argument("--exclude", action="append", default=[], help="glob to skip (repeatable)")
@@ -1893,6 +1899,21 @@ def main():
         ap.error("--max-per-rule requires --full")
     if args.baseline and args.write_baseline:
         ap.error("--baseline and --write-baseline cannot be used together")
+    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    graph_buckets = None
+    if args.graph_bucket is not None or args.graph_min_risk is not None:
+        if not (args.graph or args.graph_out):
+            ap.error("--graph-bucket and --graph-min-risk require --graph or --graph-out")
+        if args.graph_min_risk is not None and not 0 <= args.graph_min_risk <= 100:
+            ap.error("--graph-min-risk must be between 0 and 100")
+        if args.graph_bucket is not None:
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from graph import parse_buckets
+            try:
+                graph_buckets = parse_buckets(args.graph_bucket)
+            except ValueError as exc:
+                ap.error(f"--graph-bucket: {exc}")
 
     root = os.path.abspath(args.repo)
     if not os.path.isdir(root):
@@ -1979,7 +2000,6 @@ def main():
             return False
         return True
 
-    scripts_dir = os.path.dirname(os.path.abspath(__file__))
     lockfile_deps = None
     if want_inventory or want_html:
         if scripts_dir not in sys.path:
@@ -2008,7 +2028,10 @@ def main():
             return 2
     if args.graph_out:
         import graph
-        g_out = graph.build_graph(findings, root, n, skill_version=SKILL_VERSION, lockfile_deps=lockfile_deps, python_edges=python_edges)
+        g_out = graph.build_graph(
+            findings, root, n, skill_version=SKILL_VERSION, lockfile_deps=lockfile_deps, python_edges=python_edges,
+            buckets=graph_buckets, min_risk=args.graph_min_risk,
+        )
         if not _write_out(
             args.graph_out,
             graph.render_mermaid(g_out) if args.graph_format == "mermaid" else json.dumps(g_out, indent=2),
@@ -2026,7 +2049,10 @@ def main():
         print(json.dumps(cbom.build_cbom(findings, root, n, skill_version=SKILL_VERSION, lockfile_deps=lockfile_deps), indent=2))
     elif args.graph:
         import graph
-        graph_data = graph.build_graph(findings, root, n, skill_version=SKILL_VERSION, lockfile_deps=lockfile_deps, python_edges=python_edges)
+        graph_data = graph.build_graph(
+            findings, root, n, skill_version=SKILL_VERSION, lockfile_deps=lockfile_deps, python_edges=python_edges,
+            buckets=graph_buckets, min_risk=args.graph_min_risk,
+        )
         if args.graph_format == "mermaid":
             print(graph.render_mermaid(graph_data))
         else:
